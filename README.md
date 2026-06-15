@@ -5,82 +5,82 @@ AI-powered resume screening using Google Gemini + ChromaDB for semantic search.
 ## Stack
 
 - **Backend**: Node.js, Express
-- **AI**: Google Gemini 1.5 Flash (analysis) + Gemini Embeddings (vector search)
+- **AI**: Google Gemini 2.0 Flash (analysis) + Gemini Embeddings (vector search)
 - **Vector DB**: ChromaDB (via Docker)
-- **File Parsing**: pdf-parse (PDF), mammoth (DOCX)
+- **File Parsing**: pdf-parse (PDF), mammoth (DOCX), fs (TXT)
+- **Frontend**: React + Vite
+
+## Prerequisites
+
+- Node.js 18+
+- Docker (for ChromaDB)
+- A Google AI API key — get one at [aistudio.google.com](https://aistudio.google.com)
 
 ## Setup
 
-### 1. Start ChromaDB
+**1. Clone and configure environment**
 
 ```bash
-docker-compose up -d
+cp backend/.env.example backend/.env
 ```
 
-### 2. Install dependencies
+Open `backend/.env` and add your key:
+
+```
+GOOGLE_API_KEY=your_key_here
+```
+
+**2. Start everything**
 
 ```bash
-cd backend
-npm install
+bash start.sh
 ```
 
-### 3. Configure environment
+This will:
+- Start ChromaDB in Docker on port 8000
+- Install backend dependencies and start the API server
+- Install frontend dependencies and start the dev server
 
-```bash
-cp .env.example .env
-# Add your GOOGLE_API_KEY
-```
+## URLs
 
-### 4. Run the backend
+| Service  | URL                       |
+|----------|---------------------------|
+| Frontend | http://localhost:5173      |
+| API      | http://localhost:3001      |
+| ChromaDB | http://localhost:8000      |
 
-```bash
-npm run dev
-```
+## API Reference
 
-Server starts on `http://localhost:3001`.
+### `POST /api/analyze`
 
-## API
+Upload a resume and analyze it against a job description.
 
-### `POST /api/analysis/upload`
-
-Upload resumes and analyze against a job description.
-
-**Form fields:**
-- `resumes` — one or more PDF/DOCX files (max 20)
+**Form data:**
+- `resume` — PDF, DOCX, or TXT file
 - `jobDescription` — plain text job description
 
 **Response:**
 ```json
 {
-  "results": [
-    {
-      "filename": "john_doe.pdf",
-      "analysis": {
-        "score": 82,
-        "skills_match": ["React", "Node.js", "TypeScript"],
-        "missing_skills": ["GraphQL"],
-        "experience_years": 4,
-        "summary": "Strong frontend candidate with relevant stack experience.",
-        "recommendation": "Strong Fit"
-      }
-    }
-  ]
+  "candidateName": "john_doe",
+  "score": 82,
+  "analysis": "## Candidate Profile Summary\n..."
 }
 ```
 
+### `GET /api/analyses`
+
+List all stored candidate analyses (deduplicated by candidate name).
+
 ### `POST /api/query`
 
-Semantic search over stored resumes.
+Semantic search over stored analyses.
 
 **Body:**
 ```json
-{ "query": "senior React developer with TypeScript", "topK": 5 }
+{ "question": "React developer with 3+ years and TypeScript experience" }
 ```
-
-### `GET /api/query/all`
-
-List all stored resumes.
 
 ### `GET /health`
 
-Health check.
+Health check — returns `{ "status": "ok" }`.
