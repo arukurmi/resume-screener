@@ -1,35 +1,82 @@
 const { ChatGoogleGenerativeAI } = require("@langchain/google-genai");
-const { HumanMessage, SystemMessage } = require("@langchain/core/messages");
+const { PromptTemplate } = require("@langchain/core/prompts");
+const { StringOutputParser } = require("@langchain/core/output_parsers");
 
-const model = new ChatGoogleGenerativeAI({
-  model: "gemini-1.5-flash",
-  apiKey: process.env.GOOGLE_API_KEY,
-  temperature: 0.2,
-});
+const PROMPT_TEMPLATE = `You are an expert technical recruiter. Analyze the resume below against the job description and provide a structured evaluation.
 
-const SYSTEM_PROMPT = `You are an expert technical recruiter. Given a resume and a job description, analyze the candidate's fit and return a JSON object with the following fields:
-- score: number from 0-100 representing overall fit
-- skills_match: array of matching skills found in both resume and JD
-- missing_skills: array of skills in JD not found in resume
-- experience_years: estimated years of relevant experience (number)
-- summary: 2-3 sentence summary of the candidate's fit
-- recommendation: one of "Strong Fit", "Potential Fit", "Weak Fit"
+RESUME:
+{resumeText}
 
-Respond with valid JSON only, no markdown fences.`;
+JOB DESCRIPTION:
+{jobDescription}
+
+Your response must follow this exact structure:
+
+## Candidate Profile Summary
+A concise summary of the candidate's background, experience level, and key strengths.
+
+## Matching Skills
+List skills and qualifications the candidate has that are relevant to this role.
+
+## Skill Gaps
+List skills or qualifications required by the job description that the candidate is missing or lacks evidence of.
+
+## Suitability Score: XX/100
+Replace XX with a numeric score from 0 to 100 reflecting overall fit for this role.
+
+## Hiring Recommendation
+A 2-line recommendation on whether to proceed with this candidate and why.
+`;
+
+// Lazy-initialize so the server starts without a GOOGLE_API_KEY and only
+// fails at request time if the key is genuinely missing.
+let chain;
+function getChain() {
+  if (!chain) {
+    const llm = new ChatGoogleGenerativeAI({
+      model: "gemini-1.5-flash",
+      apiKey: process.env.GOOGLE_API_KEY,
+      temperature: 0.2,
+    });
+    chain = PromptTemplate.fromTemplate(PROMPT_TEMPLATE)
+      .pipe(llm)
+      .pipe(new StringOutputParser());
+  }
+  return chain;
+}
+
+function get429DelayMs(err) {
+  // Gemini surfaces the retry delay in errorDetails or retryDelay fields
+  const details = err?.response?.data?.error?.details ?? err?.errorDetails ?? [];
+  for (const detail of details) {
+    const raw = detail?.retryDelay ?? detail?.metadata?.retryDelay;
+    if (raw) {
+      // Format is e.g. "30s"
+      const seconds = parseFloat(raw);
+      if (!isNaN(seconds)) return seconds * 1000;
+    }
+  }
+  return null;
+}
 
 async function analyzeResume(resumeText, jobDescription) {
-  const response = await model.invoke([
-    new SystemMessage(SYSTEM_PROMPT),
-    new HumanMessage(
-      `RESUME:\n${resumeText}\n\nJOB DESCRIPTION:\n${jobDescription}`
-    ),
-  ]);
-
   try {
-    return JSON.parse(response.content);
-  } catch {
-    return { raw: response.content };
+    return await getChain().invoke({ resumeText, jobDescription });
+  } catch (err) {
+    const status = err?.response?.status ?? err?.status;
+    if (status === 429) {
+      const delayMs = get429DelayMs(err) ?? 30_000;
+      console.warn(`Gemini rate limited. Retrying after ${delayMs / 1000}s…`);
+      await new Promise((res) => setTimeout(res, delayMs));
+      return getChain().invoke({ resumeText, jobDescription });
+    }
+    throw err;
   }
 }
 
-module.exports = { analyzeResume };
+function extractScore(text) {
+  const match = text.match(/Suitability Score:\s*(\d{1,3})\/100/i);
+  return match ? Number(match[1]) : null;
+}
+
+module.exports = { analyzeResume, extractScore };

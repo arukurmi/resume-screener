@@ -1,80 +1,69 @@
-const { ChromaClient } = require("chromadb");
+const { Chroma } = require("@langchain/community/vectorstores/chroma");
 const { GoogleGenerativeAIEmbeddings } = require("@langchain/google-genai");
+const { RecursiveCharacterTextSplitter } = require("langchain/text_splitter");
 
-const COLLECTION_NAME = "resumes";
-
-let client;
-let collection;
-
-async function getCollection() {
-  if (collection) return collection;
-
-  client = new ChromaClient({ path: process.env.CHROMA_URL || "http://localhost:8000" });
-  collection = await client.getOrCreateCollection({ name: COLLECTION_NAME });
-  return collection;
-}
+const COLLECTION_NAME = "resume_analyses";
 
 const embeddings = new GoogleGenerativeAIEmbeddings({
-  model: "embedding-001",
+  model: "models/embedding-001",
   apiKey: process.env.GOOGLE_API_KEY,
 });
 
-async function addResumeToStore({ id, text, metadata }) {
-  const col = await getCollection();
-  const [embedding] = await embeddings.embedDocuments([text]);
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 500,
+  chunkOverlap: 50,
+});
 
-  await col.upsert({
-    ids: [id],
-    embeddings: [embedding],
-    documents: [text],
-    metadatas: [flattenMetadata(metadata)],
+function getStore() {
+  return new Chroma(embeddings, {
+    collectionName: COLLECTION_NAME,
+    url: process.env.CHROMA_URL || "http://localhost:8000",
   });
 }
 
-async function queryResumes(queryText, topK = 5) {
-  const col = await getCollection();
-
-  if (!queryText) {
-    const all = await col.get();
-    return formatResults(all.ids, all.documents, all.metadatas);
-  }
-
-  const [queryEmbedding] = await embeddings.embedDocuments([queryText]);
-  const results = await col.query({
-    queryEmbeddings: [queryEmbedding],
-    nResults: topK,
-  });
-
-  return formatResults(
-    results.ids[0],
-    results.documents[0],
-    results.metadatas[0],
-    results.distances?.[0]
+async function storeAnalysis(candidateName, resumeText, analysisText, score) {
+  const chunks = await splitter.createDocuments(
+    [resumeText],
+    // same metadata on every chunk so any hit surfaces the full analysis
+    [{ candidateName, score, analysisText, timestamp: new Date().toISOString() }]
   );
+
+  const store = getStore();
+  await store.addDocuments(chunks);
 }
 
-function formatResults(ids, documents, metadatas, distances) {
-  return ids.map((id, i) => ({
-    id,
-    document: documents[i],
-    metadata: metadatas[i],
-    distance: distances ? distances[i] : null,
+async function queryAnalyses(question) {
+  const store = getStore();
+  const results = await store.similaritySearchWithScore(question, 3);
+
+  return results.map(([doc, score]) => ({
+    candidateName: doc.metadata.candidateName,
+    score: doc.metadata.score,
+    analysisText: doc.metadata.analysisText,
+    timestamp: doc.metadata.timestamp,
+    similarityScore: score,
+    excerpt: doc.pageContent,
   }));
 }
 
-// ChromaDB metadata values must be primitives
-function flattenMetadata(obj, prefix = "") {
-  return Object.entries(obj).reduce((acc, [key, val]) => {
-    const fullKey = prefix ? `${prefix}_${key}` : key;
-    if (Array.isArray(val)) {
-      acc[fullKey] = val.join(", ");
-    } else if (val !== null && typeof val === "object") {
-      Object.assign(acc, flattenMetadata(val, fullKey));
-    } else {
-      acc[fullKey] = val;
-    }
-    return acc;
-  }, {});
+async function getAllAnalyses() {
+  const store = getStore();
+  // fetch a large ceiling; Chroma has no native "list all" via LangChain
+  const results = await store.similaritySearch("", 500);
+
+  const seen = new Set();
+  return results
+    .filter((doc) => {
+      if (seen.has(doc.metadata.candidateName)) return false;
+      seen.add(doc.metadata.candidateName);
+      return true;
+    })
+    .map((doc) => ({
+      candidateName: doc.metadata.candidateName,
+      score: doc.metadata.score,
+      analysisText: doc.metadata.analysisText,
+      timestamp: doc.metadata.timestamp,
+    }));
 }
 
-module.exports = { addResumeToStore, queryResumes };
+module.exports = { storeAnalysis, queryAnalyses, getAllAnalyses };

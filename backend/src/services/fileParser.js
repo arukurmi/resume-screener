@@ -1,22 +1,26 @@
-const fs = require("fs");
-const path = require("path");
+const fs = require("fs/promises");
 const pdfParse = require("pdf-parse");
 const mammoth = require("mammoth");
 
-async function parseFile(filePath, originalName) {
-  const ext = path.extname(originalName).toLowerCase();
+const SUPPORTED_TYPES = {
+  "application/pdf": parsePDF,
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": parseDOCX,
+  "application/msword": parseDOCX,
+  "text/plain": parseTXT,
+};
 
-  if (ext === ".pdf") {
-    return parsePDF(filePath);
-  } else if (ext === ".docx" || ext === ".doc") {
-    return parseDOCX(filePath);
+async function parseFile(filePath, mimetype) {
+  const parser = SUPPORTED_TYPES[mimetype];
+  if (!parser) {
+    throw new Error(
+      `Unsupported file type: "${mimetype}". Accepted types: PDF, DOCX, TXT.`
+    );
   }
-
-  throw new Error(`Unsupported file type: ${ext}`);
+  return parser(filePath);
 }
 
 async function parsePDF(filePath) {
-  const buffer = fs.readFileSync(filePath);
+  const buffer = await fs.readFile(filePath);
   const data = await pdfParse(buffer);
   return data.text.trim();
 }
@@ -24,6 +28,11 @@ async function parsePDF(filePath) {
 async function parseDOCX(filePath) {
   const result = await mammoth.extractRawText({ path: filePath });
   return result.value.trim();
+}
+
+async function parseTXT(filePath) {
+  const text = await fs.readFile(filePath, "utf8");
+  return text.trim();
 }
 
 module.exports = { parseFile };

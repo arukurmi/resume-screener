@@ -5,9 +5,11 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "watch": "nodemon --watch src src/server.js"
   },
   "dependencies": {
+    "@langchain/core": "^0.3.0",
     "@langchain/community": "^0.3.0",
     "@langchain/google-genai": "^0.1.0",
     "chromadb": "^1.9.0",
